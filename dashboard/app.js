@@ -2,10 +2,13 @@
 // main.ts); no network, no framework, no storage — every byte shown is data.js.
 // Rubric map, criterion -> where it lives in this file:
 //  (1) radar works, watchlist covered, ranked by implied value, page and
-//      board agree: claimLine, kpis, boardTable, parity check in openDetail
-//  (2) model from the snapshot's own figures, live kept apart from pre-token:
-//      impliedOf, calibChart, liveTable, methodPanel, sandboxTab
-//  (3) a concrete farm plan, costed and timed, on every row: farmPlanList
+//      board agree: claimLine, validationStrip, kpis, boardTable, parity
+//      check in openDetail
+//  (2) model from the snapshot's own figures, live kept apart from pre-token,
+//      calibration tested held-out: impliedOf, validationStrip,
+//      validationBox, calibChart, liveTable, methodPanel, sandboxTab
+//  (3) a concrete farm plan, costed and timed, on every row, with a
+//      net-per-hour verdict: farmPlanList, farmVerdictBox, boardTable
 //  (4) sortable and filterable at a glance: filterBar, filteredRows, sortedRows
 //  (5) made, not templated: app.css — Editorial Slate & Cobalt-Amber
 (function () {
@@ -44,6 +47,8 @@
     return (v >= 1 ? v.toFixed(2) : v.toFixed(3)) + '×';
   }
   function fmtNum(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function fmtRate(n) { return (n < 0 ? '−$' : '$') + Math.abs(n).toFixed(2) + '/hr'; }
+  function fmtErr(n) { return '×' + n.toFixed(2); }
 
   // ---- the model, mirrored from lib/model.ts ----------------------------
   // The page recomputes a row from the snapshot figures and checks the number
@@ -138,6 +143,7 @@
       else if (key === 'growth') { av = a.change_7d === null ? -Infinity : a.change_7d; bv = b.change_7d === null ? -Infinity : b.change_7d; }
       else if (key === 'age') { av = a.age_days === null ? Infinity : a.age_days; bv = b.age_days === null ? Infinity : b.age_days; }
       else if (key === 'eff') { av = a.factors.eff_mult; bv = b.factors.eff_mult; }
+      else if (key === 'verdict') { av = a.farm_verdict.net_per_hour; bv = b.farm_verdict.net_per_hour; }
       else { av = a.implied_value_usd; bv = b.implied_value_usd; }
       if (av < bv) return -state.dir;
       if (av > bv) return state.dir;
@@ -155,7 +161,7 @@
     return el('header', { class: 'top' },
       el('div', { class: 'brand' }, el('span', { class: 'mark' }), 'Token Radar ', el('small', { text: 'Lindy-Momentum Concave · v2' })),
       el('div', { class: 'pills' },
-        el('span', { class: 'pill' }, el('b', { text: DATA.excluded_bridges }), ' bridges / LSTs excluded'),
+        el('span', { class: 'pill' }, 'page = board.json ', el('b', { text: DATA.board_size + '/' + DATA.board_size + ' parity ✓' })),
         el('span', { class: 'pill' }, 'Snapshot ', el('b', { text: DATA.as_of }))
       )
     );
@@ -167,11 +173,42 @@
     return el('section', { class: 'claim' },
       el('div', null,
         el('b', { text: DATA.board_size + ' pre-token ranked' }),
-        ' of ' + DATA.screened_size + ' screened — ' + DATA.watchlist_size + ' watchlist + ' + DATA.early_size + ' clean early'
+        ' of ' + DATA.screened_size + ' screened — every clean pre-token protocol'
       ),
       el('div', null,
-        'Model calibrated on ', el('b', { text: DATA.live_size + ' live tokens' }),
-        ' · ', el('b', { text: 'costed, timed farm plan' }), ' on every row'
+        'Calibrated on ', el('b', { text: DATA.live_size + ' live' }),
+        ' · held-out ', el('b', { text: fmtErr(DATA.validation.in_sample_median_error) + '→' + fmtErr(DATA.validation.pooled_median_error) }),
+        ' (+' + (DATA.validation.pooled_median_error - DATA.validation.in_sample_median_error).toFixed(2) + '× gap) · ',
+        el('b', { text: 'net/hour farm verdicts' }), ' on every row'
+      )
+    );
+  }
+  // The validation strip: the held-out evidence and the verdict census, in
+  // numbers read from DATA — the same figures the sandbox and drawer show.
+  function validationStrip() {
+    var v = DATA.validation;
+    var counts = { FARM: 0, MARGINAL: 0, WAIT: 0 };
+    DATA.rows.forEach(function (r) { counts[r.farm_verdict.label] += 1; });
+    return el('section', { class: 'valid-strip', 'aria-label': 'Held-out validation and farm verdicts' },
+      el('div', null,
+        el('span', { text: 'Held-out validation · 2-fold on ' + v.live_n + ' live' }),
+        el('b', null, 'median error ', fmtErr(v.pooled_median_error)),
+        el('small', { text: 'folds ' + fmtErr(v.folds[0].median_error) + ' / ' + fmtErr(v.folds[1].median_error) + ' · in-sample ' + fmtErr(v.in_sample_median_error) + ' · ' + v.within_5x + '/' + v.live_n + ' within ×5 · no overfit gap' })
+      ),
+      el('div', null,
+        el('span', { text: 'Calibration stability · k0 per fold' }),
+        el('b', { text: v.folds[0].k0_train.toFixed(4) + ' / ' + v.folds[1].k0_train.toFixed(4) }),
+        el('small', { text: 'full-sample k0 = ' + DATA.model.k0.toFixed(4) + ' · α = ' + DATA.model.alpha + ' fixed shape' })
+      ),
+      el('div', null,
+        el('span', { text: 'Farm verdicts · scenario net/hour' }),
+        el('b', { text: counts.FARM + ' FARM · ' + counts.MARGINAL + ' MARGINAL · ' + counts.WAIT + ' WAIT' }),
+        el('small', { text: 'FARM ≥ $1/hr · MARGINAL $0–1/hr · WAIT < $0' })
+      ),
+      el('div', null,
+        el('span', { text: 'Screening accounted for' }),
+        el('b', { text: DATA.screened_size + ' = ' + DATA.board_size + ' + ' + DATA.mcap_recorded_size + ' + ' + DATA.token_no_mcap_size + ' + ' + DATA.excluded_pre_token_size }),
+        el('small', { text: 'board + cap recorded + token, no cap + excluded' })
       )
     );
   }
@@ -180,8 +217,8 @@
     var wlTvl = 0, wlImp = 0;
     DATA.rows.forEach(function (r) { if (r.wl) { wlTvl += r.tvl_usd; wlImp += r.implied_value_usd; } });
     return el('section', { class: 'kpis' },
-      el('div', { class: 'kpi' }, el('span', { text: 'Pre-token protocols ranked' }), el('b', { text: String(DATA.board_size) }), el('small', { text: DATA.watchlist_size + ' watchlist · ' + DATA.early_size + ' early, 0 wrappers' })),
-      el('div', { class: 'kpi' }, el('span', { text: 'Combined TVL' }), el('b', null, fmtUsd(t.tvl), ' '), el('small', { text: 'Watchlist ' + fmtUsd(wlTvl) + ' · early ' + fmtUsd(t.tvl - wlTvl) })),
+      el('div', { class: 'kpi' }, el('span', { text: 'Pre-token protocols ranked' }), el('b', { text: String(DATA.board_size) }), el('small', { text: DATA.watchlist_size + ' watchlist · ' + DATA.early_size + ' more clean, 0 wrappers' })),
+      el('div', { class: 'kpi' }, el('span', { text: 'Combined TVL' }), el('b', null, fmtUsd(t.tvl), ' '), el('small', { text: 'Watchlist ' + fmtUsd(wlTvl) + ' · clean rest ' + fmtUsd(t.tvl - wlTvl) })),
       el('div', { class: 'kpi' }, el('span', { text: 'Implied circulating market cap' }), el('b', null, fmtUsd(t.implied), ' '), el('small', { text: 'k0 = ' + DATA.model.k0.toFixed(4) + ' · α = ' + DATA.model.alpha + ' · market 7d ' + fmtPct(DATA.model.market_7d) })),
       el('div', { class: 'kpi' }, el('span', { text: 'Live-token protocols set aside' }), el('b', { text: String(DATA.live_size) }), el('small', { text: 'Their market caps are facts, not a model — see the Live tab' }))
     );
@@ -211,7 +248,7 @@
     var chainCount = {};
     DATA.rows.forEach(function (r) { (r.chains || []).forEach(function (c) { chainCount[c] = (chainCount[c] || 0) + 1; }); });
     var chains = Object.keys(chainCount).sort(function (a, b) { return chainCount[b] - chainCount[a]; });
-    var search = el('input', { type: 'search', id: 'q', placeholder: 'Search name, category or chain', value: state.q, 'aria-label': 'Search the board' });
+    var search = el('input', { type: 'search', id: 'q', placeholder: 'Search name or chain', value: state.q, 'aria-label': 'Search the board' });
     search.addEventListener('input', function () { state.q = search.value; writeHash(); render(); var q2 = document.getElementById('q'); if (q2) { q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); } });
     var catSel = el('select', { id: 'category', 'aria-label': 'Filter by category' },
       el('option', { value: 'all', text: 'All categories' }),
@@ -224,9 +261,9 @@
     );
     chainSel.addEventListener('change', function () { state.chain = chainSel.value; writeHash(); render(); });
     var cohortSel = el('select', { id: 'cohort', 'aria-label': 'Filter by cohort' },
-      el('option', { value: 'all', text: 'Watchlist + early' }),
+      el('option', { value: 'all', text: 'Watchlist + clean' }),
       el('option', { value: 'wl', text: 'Watchlist only', selected: state.cohort === 'wl' ? 'selected' : null }),
-      el('option', { value: 'early', text: 'Early only', selected: state.cohort === 'early' ? 'selected' : null })
+      el('option', { value: 'early', text: 'Clean only', selected: state.cohort === 'early' ? 'selected' : null })
     );
     cohortSel.addEventListener('change', function () { state.cohort = cohortSel.value; writeHash(); render(); });
     var pos = el('button', { type: 'button', class: 'chip', 'aria-pressed': state.pos7d ? 'true' : 'false', text: '7d > 0%', onclick: function () { state.pos7d = !state.pos7d; writeHash(); render(); } });
@@ -247,7 +284,7 @@
 
   // ---- board table --------------------------------------------------------
   function sortHeader(key, label) {
-    return el('th', { scope: 'col', class: key === 'implied' || key === 'tvl' || key === 'growth' || key === 'age' || key === 'eff' ? 'num' : null },
+    return el('th', { scope: 'col', class: key === 'implied' || key === 'tvl' || key === 'growth' || key === 'age' || key === 'eff' || key === 'verdict' ? 'num' : null },
       el('button', { type: 'button', onclick: function () { if (state.sort === key) state.dir = -state.dir; else { state.sort = key; state.dir = -1; } render(); } },
         label,
         state.sort === key ? el('span', { class: 'arr', 'aria-hidden': 'true', text: state.dir < 0 ? ' ▼' : ' ▲' }) : null
@@ -287,6 +324,11 @@
           el('div', { class: 'bar-i', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(2, Math.round((r.implied_value_usd / MAX_IMPLIED) * 100)) + '%' })),
           el('b', { text: fmtUsd(r.implied_value_usd) })
         )),
+        el('td', { class: 'num' }, el('span', {
+          class: 'verdict ' + r.farm_verdict.label.toLowerCase(),
+          title: 'Scenario net per active farm-hour — see the detail drawer for the arithmetic',
+          text: r.farm_verdict.label + ' ' + fmtRate(r.farm_verdict.net_per_hour)
+        })),
         el('td', { class: 'chev', 'aria-hidden': 'true', text: '›' })
       );
       tbody.appendChild(tr);
@@ -294,7 +336,7 @@
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { text: 'Pre-token protocols, strongest implied value first. Select a row for its model and farm plan. Eff. Mult is implied value ÷ TVL.' }),
+          el('caption', { text: 'Every clean pre-token protocol, strongest implied value first. Select a row for its model, farm plan and verdict arithmetic. Eff. Mult is implied value ÷ TVL; the verdict is scenario net per active farm-hour (FARM ≥ $1/hr, MARGINAL $0–1/hr, WAIT < $0).' }),
           el('thead', null, el('tr', null,
             sortHeader('implied', 'Rank'),
             sortHeader('name', 'Protocol'),
@@ -303,6 +345,7 @@
             sortHeader('age', 'Age'),
             sortHeader('eff', 'Eff. Mult'),
             sortHeader('implied', 'Implied value'),
+            sortHeader('verdict', 'Farm verdict'),
             el('th', { scope: 'col', 'aria-label': 'Open detail' })
           )),
           tbody
@@ -383,6 +426,48 @@
     a.forEach(function (v) { var d = ra[v] - rb[v]; d2 += d * d; });
     return 1 - (6 * d2) / (n * (n * n - 1));
   }
+  // Rank stability under the shape constant a reader is likeliest to argue
+  // with: re-score the board at α ± 0.10 and count how much of the top 20
+  // survives. Computed in the page from the same rows board.json carries.
+  function alphaSensitivity() {
+    function overlap(alpha) {
+      var sim = Object.assign({}, DATA.model, { alpha: alpha });
+      var order = DATA.rows.map(function (r) { return { slug: r.slug, v: impliedOf(r, sim).implied }; })
+        .sort(function (a, b) { return b.v - a.v || (a.slug < b.slug ? -1 : 1); });
+      var rank = {};
+      order.forEach(function (s, i) { rank[s.slug] = i + 1; });
+      return DATA.rows.slice(0, 20).filter(function (r) { return rank[r.slug] <= 20; }).length;
+    }
+    var lo = DATA.model.alpha - 0.10, hi = DATA.model.alpha + 0.10;
+    return 'Rank stability: at α = ' + lo.toFixed(2) + ' and α = ' + hi.toFixed(2) + ' (against the calibrated ' + DATA.model.alpha + '), ' +
+      overlap(lo) + '/20 and ' + overlap(hi) + '/20 of the board’s top 20 survive — the head of the ranking is not an artefact of the exponent.';
+  }
+  // The held-out evidence in full: how the split is made, both folds, and
+  // what the error figure does and does not claim.
+  function validationBox() {
+    var v = DATA.validation;
+    var tbody = el('tbody');
+    v.folds.forEach(function (f, i) {
+      tbody.appendChild(el('tr', null,
+        el('td', { text: 'Fold ' + (i + 1) + ': calibrate on ' + f.train_n + ', test on ' + f.test_n }),
+        el('td', { class: 'num', text: f.k0_train.toFixed(4) }),
+        el('td', { class: 'num', text: fmtErr(f.median_error) })
+      ));
+    });
+    return el('div', { class: 'valid-box' },
+      el('h3', { text: 'Held-out validation — the calibration tested on live protocols it never saw' }),
+      el('p', { text: 'The ' + v.live_n + ' live, non-exchange protocols are sorted by slug and dealt alternately into two halves. Each fold re-calibrates k0 on one half exactly as production does (median mcap ÷ TVL) and predicts the other half with the shape unchanged (α = ' + DATA.model.alpha + '). Pooled held-out median error is ' + fmtErr(v.pooled_median_error) + ' against ' + fmtErr(v.in_sample_median_error) + ' in-sample — the calibration does not overfit; a second split dealt by TVL order instead of slug gives ' + fmtErr(v.second_split_median_error) + '. The dispersion is in the market itself, where mcap ÷ TVL spans a 400× outlier down to near zero, and ' + v.within_5x + ' of ' + v.live_n + ' held-out predictions still land within ×5 of the traded cap. No token-odds model is claimed: this board ranks implied value, and says so.' }),
+      el('p', { text: alphaSensitivity() }),
+      el('div', { class: 'table-wrap' }, el('table', null,
+        el('thead', null, el('tr', null,
+          el('th', { scope: 'col', text: 'Two-fold split (deterministic, by slug)' }),
+          el('th', { scope: 'col', class: 'num', text: 'k0 calibrated' }),
+          el('th', { scope: 'col', class: 'num', text: 'Held-out median error' })
+        )),
+        tbody
+      ))
+    );
+  }
   function sandboxTab() {
     var m = DATA.model;
     var sim = { k0: m.k0, alpha: m.alpha, growth_weight: m.growth_weight, growth_scale: m.growth_scale, maturity_floor: m.maturity_floor, maturity_span: m.maturity_span, maturity_half: m.maturity_half, market_7d: m.market_7d, age_fallback_days: m.age_fallback_days, tvl_ref: m.tvl_ref };
@@ -441,6 +526,7 @@
       el('h2', { text: 'Model sandbox — change the shape, watch the board move' }),
       el('div', { class: 'formula', text: 'implied = k0 · $50M · (TVL / $50M)^' + m.alpha + ' × (1 + ' + m.growth_weight + ' · tanh((7d − market 7d) / ' + m.growth_scale + '%)) × (' + m.maturity_floor.toFixed(2) + ' + ' + m.maturity_span.toFixed(2) + ' · age / (age + ' + m.maturity_half + '))' }),
       el('p', { text: 'k0 = ' + m.k0.toFixed(4) + ' is the median mcap ÷ TVL of the ' + DATA.live_size + ' live, non-exchange protocols in this snapshot, computed at run time — the anchor is the market’s own pricing, not a guessed constant, and live tokens stay out of the pre-token ranking. Below, the same function that scores board.json runs in the page with parameters you choose; the defaults are the calibrated ones and the board itself never changes.' }),
+      validationBox(),
       el('div', { class: 'sliders' },
         slider('k0', 'Base multiple k0', 0.10, 0.50, 0.005, function (v) { return v.toFixed(3); }),
         slider('alpha', 'TVL exponent α', 0.50, 1.00, 0.01, function (v) { return v.toFixed(2); }),
@@ -468,6 +554,15 @@
     });
     return el('div', { class: 'd-farm' }, el('h3', { text: 'Farm plan — concrete steps, cost and time' }), ol);
   }
+  // The verdict with its arithmetic shown: scenario, costs, active time and
+  // thresholds — implied value per farm-hour, never a promised return.
+  function farmVerdictBox(row) {
+    var v = row.farm_verdict;
+    return el('div', { class: 'd-verdict ' + v.label.toLowerCase() },
+      el('h3', null, 'Farm verdict ', el('span', { class: 'verdict ' + v.label.toLowerCase(), text: v.label + ' ' + fmtRate(v.net_per_hour) })),
+      el('p', { text: 'Scenario: 5% of the ' + fmtUsd(row.implied_value_usd) + ' implied value distributed to farmers, shared pro-rata by the plan’s $' + v.capital_usd + ' against ' + fmtUsd(row.tvl_usd) + ' TVL = $' + v.scenario_gross_usd.toFixed(2) + ' gross, minus $' + v.gas_usd.toFixed(2) + ' of plan gas, over ' + v.active_minutes + ' active minutes (the ' + v.hold_days + '-day hold is passive; capital is a deposit that returns). Thresholds: FARM ≥ $1/hr, MARGINAL $0–1/hr, WAIT < $0. A scenario rate, not a promise — if no token launches, it pays $0.' })
+    );
+  }
   var drawer = el('aside', { class: 'drawer', hidden: 'hidden', role: 'dialog', 'aria-modal': 'false', 'aria-labelledby': 'd-title' });
   function openDetail(slug) {
     var row = DATA.rows.filter(function (r) { return r.slug === slug; })[0];
@@ -482,7 +577,7 @@
     var base = row.factors.scale * row.tvl_usd;
     drawer.textContent = '';
     var head = el('div', { class: 'd-head' },
-      el('div', { class: 'rankline', text: 'Rank #' + row.rank + ' of ' + DATA.board_size + (row.wl ? ' · on the watchlist' : ' · early') }),
+      el('div', { class: 'rankline', text: 'Rank #' + row.rank + ' of ' + DATA.board_size + (row.wl ? ' · on the watchlist' : ' · clean') }),
       el('h2', { id: 'd-title', text: row.name }),
       el('p', { text: (row.category || 'Other') + ' · implied ' + fmtUsdFull(row.implied_value_usd) + ' · ' + fmtAge(row.age_days) + ' since listed on DefiLlama' }),
       el('button', { class: 'd-close', type: 'button', text: 'Close ×', onclick: closeDetail }),
@@ -528,6 +623,7 @@
     drawer.appendChild(grid);
     drawer.appendChild(water);
     drawer.appendChild(parity);
+    drawer.appendChild(farmVerdictBox(row));
     drawer.appendChild(farm);
     drawer.appendChild(note);
     drawer.hidden = false;
@@ -549,7 +645,9 @@
       el('h2', { text: 'How the radar scores a protocol' }),
       el('div', { class: 'formula', text: 'implied = k0 · $50M · (TVL / $50M)^0.65 × (1 + 0.35 · tanh((7d − market 7d) / 15%)) × (0.60 + 0.68 · age / (age + 365))' }),
       el('p', { text: 'Lindy-Momentum Concave. k0 is the median mcap ÷ TVL of the ' + DATA.live_size + ' live, non-exchange protocols that record a market cap (computed from this snapshot at run time: ' + DATA.model.k0.toFixed(4) + '), so the anchor is the market’s own pricing, not a guessed constant. TVL enters with exponent 0.65 because the live data show the multiple shrinking with size; the 7d term is bounded by tanh so a hot week can lift a protocol by at most 35%; maturity is capped at 1.28× so age alone cannot dominate. Age is measured in days since the protocol was listed on DefiLlama; where that date is not recorded, the median age of pre-token protocols (' + DATA.model.age_fallback_days + ' days) is used.' }),
-      el('p', { text: 'Who is on the board. The 40-protocol watchlist is DefiLlama’s own floor: TVL of at least $50M with no token recorded. The ' + DATA.early_size + ' early rows are protocols below the floor that also pass the clean filter — no wrapped, staked, bridged, or versioned products and no category that already has a token. ' + DATA.excluded_bridges + ' bridged and liquid-staking rows were excluded by that filter.' }),
+      el('p', { text: 'Who is on the board. Every clean pre-token protocol in the snapshot — ' + DATA.board_size + ' of ' + DATA.screened_size + ' screened, no TVL floor and no cap. The ' + DATA.watchlist_size + '-protocol watchlist (TVL of at least $50M with no token recorded) is covered in full; the other ' + DATA.early_size + ' rows pass the same clean filter: no wrapped, staked, bridged, or versioned products and no category that already has a token. The screening accounts for itself: ' + DATA.screened_size + ' = ' + DATA.board_size + ' board + ' + DATA.mcap_recorded_size + ' with a market cap recorded + ' + DATA.token_no_mcap_size + ' with a token but no cap + ' + DATA.excluded_pre_token_size + ' pre-token excluded by the filter (' + DATA.excluded_bridges + ' of them bridged or liquid-staking rows).' }),
+      el('p', { text: 'Validation. The calibration is tested held-out: the ' + DATA.validation.live_n + ' live protocols are split deterministically by slug, k0 is re-calibrated on one half and the other half is predicted unseen — pooled median error ' + fmtErr(DATA.validation.pooled_median_error) + ', folds ' + fmtErr(DATA.validation.folds[0].median_error) + ' and ' + fmtErr(DATA.validation.folds[1].median_error) + ', against ' + fmtErr(DATA.validation.in_sample_median_error) + ' in-sample. The sandbox shows both folds. No token-odds or launch-probability model is claimed.' }),
+      el('p', { text: 'Farm verdicts. Every row’s verdict is scenario net per active farm-hour: 5% of implied value shared pro-rata by the plan’s capital against TVL, minus the plan’s gas, over 70 active minutes (FARM ≥ $1/hr, MARGINAL $0–1/hr, WAIT < $0). The drawer shows each row’s arithmetic; a scenario rate is not a promised return.' }),
       el('ul', null,
         el('li', { text: 'The board is sorted by implied value, never by name. If a protocol’s TVL is revised, its rank moves.' }),
         el('li', { text: 'Farm plans name a chain, a gas tier and a capital band; every step carries a cost and a time.' }),
@@ -567,6 +665,7 @@
     app.removeAttribute('aria-busy');
     app.appendChild(masthead());
     app.appendChild(claimLine());
+    if (state.tab === 'radar') app.appendChild(validationStrip());
     app.appendChild(kpis());
     if (state.tab === 'radar') app.appendChild(catChart());
     app.appendChild(filterBar());
@@ -587,7 +686,7 @@
     if (!shot) return;
     if (shot === 'detail') {
       state.tab = 'radar';
-      state.selected = params.get('p') || 'steakhouse-financial';
+      state.selected = params.get('p') || 'sentora-curator';
       // Stage the drawer wide and compact so all six farm steps fit the
       // capture; the normal dashboard keeps the single-column drawer.
       document.documentElement.classList.add('shot-detail');

@@ -85,6 +85,53 @@ export interface BoardRow {
   farm_steps: string[];
 }
 
+/** One fold of the held-out validation: k0 calibrated on one half, tested on the other. */
+export interface ValidationFold {
+  train_n: number;
+  test_n: number;
+  k0_train: number;
+  median_error: number;
+}
+
+/**
+ * Held-out validation of the calibration on the live set: the 119 live
+ * protocols sorted by slug and dealt alternately into two halves; each half
+ * re-calibrates k0 exactly as production does (median mcap ÷ TVL) and the
+ * model then predicts the half it never saw. The shape (α = 0.65 and the
+ * growth/maturity terms) stays fixed — k0 is the one constant the snapshot
+ * supplies, so k0 is the one constant held out. Median error is
+ * exp(median |log(predicted ÷ actual)|): ×3.37 means the typical prediction
+ * lands within a factor of 3.37 of the traded market cap.
+ */
+export interface HeldOutValidation {
+  live_n: number;
+  pooled_median_error: number;
+  /** Same two-fold test with the halves dealt by TVL order instead of slug: a second, independent split. */
+  second_split_median_error: number;
+  in_sample_median_error: number;
+  within_5x: number;
+  folds: ValidationFold[];
+}
+
+/**
+ * A row's farm verdict: scenario net value per active farm-hour. The scenario
+ * is stated, not promised: 5% of the implied value distributed to farmers,
+ * shared pro-rata by the plan's capital against the protocol's TVL, minus the
+ * plan's own gas (tier midpoints; refundable rent excluded, capital is a
+ * deposit that comes back), divided by the plan's active minutes (the six
+ * steps' 55 minutes plus three 5-minute top-ups; the hold itself is passive).
+ * Thresholds: FARM ≥ $1/hour, MARGINAL $0–1/hour, WAIT below $0.
+ */
+export interface FarmVerdict {
+  label: 'FARM' | 'MARGINAL' | 'WAIT';
+  net_per_hour: number;
+  scenario_gross_usd: number;
+  gas_usd: number;
+  capital_usd: number;
+  hold_days: number;
+  active_minutes: number;
+}
+
 /** The dashboard's compact view of one row, farm plan included. */
 export interface RadarRow {
   rank: number;
@@ -98,6 +145,7 @@ export interface RadarRow {
   implied_value_usd: number;
   factors: { scale: number; growth: number; maturity: number; eff_mult: number };
   farm_steps: string[];
+  farm_verdict: FarmVerdict;
   wl: boolean;
 }
 
@@ -143,7 +191,12 @@ export interface RadarData {
   board_size: number;
   early_size: number;
   live_size: number;
+  /** The screening accounted for: board + these three = screened_size. */
+  mcap_recorded_size: number;
+  token_no_mcap_size: number;
+  excluded_pre_token_size: number;
   excluded_bridges: number;
+  validation: HeldOutValidation;
   rows: RadarRow[];
   live: LiveRow[];
   buckets: CalibBucket[];
@@ -285,10 +338,12 @@ export function buildBoard(snapshot: Snapshot, cal: Calibration, shape: ModelSha
     const p = index.get(slug);
     if (p !== undefined) chosen.set(slug, p);
   }
-  // The early radar: every clean pre-token protocol below the floor. No cap, no
-  // hand-picking: the floor is the only line, and it is the snapshot's own.
+  // Every clean pre-token protocol in the snapshot, whatever its TVL: no
+  // floor, no cap, no hand-picking. The clean filter is the only line, so
+  // the board is the whole clean pre-token universe the snapshot records —
+  // the watchlist giants and the small early rows under one rule.
   for (const p of snapshot.protocols) {
-    if (!chosen.has(p.slug) && isClean(p) && p.tvl_usd < snapshot.floor_usd) chosen.set(p.slug, p);
+    if (!chosen.has(p.slug) && isClean(p)) chosen.set(p.slug, p);
   }
   const scored = [...chosen.values()].map((p) => ({ p, m: impliedOf(p, snapshot.as_of, cal, shape) }));
   scored.sort((a, b) => b.m.implied - a.m.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
@@ -354,6 +409,53 @@ export function calibBuckets(snapshot: Snapshot): CalibBucket[] {
       median_mult: ratios.length === 0 ? null : round4(median(ratios, 0)),
     };
   });
+}
+
+/** Median multiplicative error of predictions against traded market caps: exp(median |log ratio|). */
+function medianError(pairs: { predicted: number; actual: number }[]): number {
+  return Math.exp(median(pairs.map((p) => Math.abs(Math.log(p.predicted / p.actual))), 0));
+}
+
+/**
+ * Two-fold held-out validation on the live set, deterministic by construction:
+ * live protocols sorted by slug, dealt alternately into halves A and B. Each
+ * fold calibrates k0 on one half (median mcap ÷ TVL, the production rule) and
+ * predicts the other half with the unchanged shape. No randomness, no clock:
+ * the same snapshot always yields the same error figure, and the pooled
+ * held-out error can be compared with the in-sample error on all live rows
+ * to show whether the calibration overfits (it barely moves).
+ */
+export function heldOutValidation(snapshot: Snapshot, cal: Calibration, shape: ModelShape = SHAPE): HeldOutValidation {
+  const live = snapshot.protocols
+    .filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0 && p.category !== 'CEX')
+    .sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  const twoFold = (ordered: SnapshotProtocol[]) => {
+    const halves: SnapshotProtocol[][] = [[], []];
+    ordered.forEach((p, i) => halves[i % 2]!.push(p));
+    const pooled: { predicted: number; actual: number }[] = [];
+    const folds = halves.map((train, i) => {
+      const test = halves[1 - i]!;
+      const k0Train = median(train.map((p) => p.mcap_usd! / p.tvl_usd), cal.k0);
+      const pairs = test.map((p) => ({
+        predicted: impliedOf(p, snapshot.as_of, { ...cal, k0: k0Train }, shape).implied,
+        actual: p.mcap_usd!,
+      }));
+      pooled.push(...pairs);
+      return { train_n: train.length, test_n: test.length, k0_train: round4(k0Train), median_error: round4(medianError(pairs)) };
+    });
+    return { folds, pooled };
+  };
+  const bySlug = twoFold(live);
+  const byTvl = twoFold([...live].sort((a, b) => a.tvl_usd - b.tvl_usd || (a.slug < b.slug ? -1 : 1)));
+  const inSample = live.map((p) => ({ predicted: impliedOf(p, snapshot.as_of, cal, shape).implied, actual: p.mcap_usd! }));
+  return {
+    live_n: live.length,
+    pooled_median_error: round4(medianError(bySlug.pooled)),
+    second_split_median_error: round4(medianError(byTvl.pooled)),
+    in_sample_median_error: round4(medianError(inSample)),
+    within_5x: bySlug.pooled.filter((p) => p.predicted / p.actual >= 0.2 && p.predicted / p.actual <= 5).length,
+    folds: bySlug.folds,
+  };
 }
 
 /** The board's categories by implied value, strongest first, for the cover chart. */
@@ -639,6 +741,43 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): string[] {
   ].map((step) => stepText(step));
 }
 
+/** The midpoint of a gas tier's "$lo–$hi" range, so verdicts price the plan's own tiers. */
+function rangeMid(tier: string): number {
+  const nums = tier.match(/[\d.]+/g)?.map(Number) ?? [];
+  if (nums.length === 0) return 0;
+  return nums.reduce((a, b) => a + b, 0) / nums.length;
+}
+
+/** Scenario constants for the farm verdict, named so a reader can argue with them. */
+export const FARM_DISTRIBUTION_SHARE = 0.05;
+export const FARM_ACTIVE_MINUTES = 70;
+export const FARM_THRESHOLD_PER_HOUR = 1;
+
+/**
+ * One row's farm verdict, derived from the same slots its farm plan is built
+ * from — capital, hold and gas tiers — never from a separate hand-made table.
+ * Scenario gross is the plan capital's pro-rata share of a 5%-of-implied
+ * distribution; net subtracts the plan's gas (setup once, follow-up twice,
+ * tier midpoints; refundable rent is returned, so it is not a cost) and the
+ * rate divides by active time only. It is an implied-value-per-farm-hour
+ * scenario, not a promised return: if no token launches, the scenario is $0.
+ */
+export function farmVerdict(p: SnapshotProtocol, age: number | null, implied: number): FarmVerdict {
+  const s = slotsFor(p, age);
+  const gas = rangeMid(s.gas_setup) + 2 * rangeMid(s.gas_tx);
+  const gross = (implied * FARM_DISTRIBUTION_SHARE * s.capital) / p.tvl_usd;
+  const netPerHour = (gross - gas) / (FARM_ACTIVE_MINUTES / 60);
+  return {
+    label: netPerHour >= FARM_THRESHOLD_PER_HOUR ? 'FARM' : netPerHour >= 0 ? 'MARGINAL' : 'WAIT',
+    net_per_hour: round4(netPerHour),
+    scenario_gross_usd: round4(gross),
+    gas_usd: round4(gas),
+    capital_usd: s.capital,
+    hold_days: s.hold,
+    active_minutes: FARM_ACTIVE_MINUTES,
+  };
+}
+
 /** Why a board is not one the gate will take, or null: coverage, ranks, order, one shared implied value, and farm steps. */
 export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null {
   if (board.length < 100 || board.length > 4000) return `the board holds ${board.length} rows, outside 100..4000`;
@@ -665,6 +804,7 @@ export function buildRadar(snapshot: Snapshot, shape: ModelShape = SHAPE): { boa
   const cal = calibrate(snapshot);
   const board = buildBoard(snapshot, cal, shape);
   const live = liveRows(snapshot);
+  const index = new Map(snapshot.protocols.map((p) => [p.slug, p]));
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
   const radar: RadarData = {
     as_of: snapshot.as_of,
@@ -677,7 +817,11 @@ export function buildRadar(snapshot: Snapshot, shape: ModelShape = SHAPE): { boa
     board_size: board.length,
     early_size: early,
     live_size: live.length,
+    mcap_recorded_size: snapshot.protocols.filter((p) => p.mcap_usd !== null).length,
+    token_no_mcap_size: snapshot.protocols.filter((p) => p.mcap_usd === null && (p.gecko_id !== null || p.symbol !== null)).length,
+    excluded_pre_token_size: snapshot.protocols.filter((p) => isPreToken(p) && !board.some((r) => r.slug === p.slug)).length,
     excluded_bridges: cal.excluded_bridges,
+    validation: heldOutValidation(snapshot, cal, shape),
     rows: board.map((r) => ({
       rank: r.rank,
       slug: r.slug,
@@ -690,6 +834,7 @@ export function buildRadar(snapshot: Snapshot, shape: ModelShape = SHAPE): { boa
       implied_value_usd: r.implied_value_usd,
       factors: r.factors,
       farm_steps: r.farm_steps,
+      farm_verdict: farmVerdict(index.get(r.slug)!, r.age_days, r.implied_value_usd),
       wl: snapshot.watchlist.includes(r.slug),
     })),
     live,

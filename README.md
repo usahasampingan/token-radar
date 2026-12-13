@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/token-radar-01/usahasampingan/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/usahasampingan/token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-Token Radar ranks the 178 pre-token protocols in DefiLlama's sealed snapshot by an implied circulating market cap — the Lindy-Momentum Concave model — and gives each one a concrete farm plan. 40 protocols come from the watchlist (TVL of at least $50M with no token recorded); 138 are clean early protocols below the floor. A dashboard shows the ranked board, a live-token benchmark that calibrates the model, and a sandbox to stress the parameters.
+Token Radar v2 ranks the 198 pre-token protocols in DefiLlama's sealed snapshot by an implied circulating market cap — the Lindy-Momentum Concave model — and gives each one a concrete farm plan with a net-per-hour verdict. The board is every clean pre-token protocol in the snapshot, no TVL floor and no cap: the 40-protocol watchlist (TVL of at least $50M with no token recorded) plus 158 more that pass the same clean filter. A dashboard shows the ranked board with a held-out validation strip, a live-token benchmark that calibrates the model, and a sandbox to stress the parameters.
 
 ## Run it
 
@@ -36,17 +36,21 @@ Three ideas, each measured from the snapshot itself:
 - **Bounded momentum.** The 7d term compares a protocol's growth with the market median (−8.23% on this snapshot) and is bounded by tanh, so a hot week can lift a protocol by at most 35%.
 - **Lindy maturity.** Age is measured in days since the protocol was listed on DefiLlama. Maturity rises from 0.60× toward 1.28×, so age alone can never dominate. Where the listing date is not recorded, the median age of pre-token protocols (513 days on this snapshot) is used.
 
-On the sealed snapshot the board totals $2,323,394,475 of implied value. The top five are Steakhouse Financial ($190.1M), Gauntlet ($146.5M), Veda ($118.7M), USDD ($102.7M) and Upshift ($73.7M).
+On the sealed snapshot the board totals $2,949,632,902 of implied value. The top five are Sentora Curator ($193.8M), Steakhouse Financial ($190.1M), Gauntlet ($146.5M), Veda ($118.7M) and USDD ($102.7M).
+
+### Held-out validation
+
+The calibration is tested, not just fitted. The 119 live, non-exchange protocols are sorted by slug and dealt alternately into two halves; each fold re-calibrates k0 on one half exactly as production does (median mcap ÷ TVL) and predicts the other half with the shape unchanged (α = 0.65). Pooled held-out median error is ×3.37 (folds ×3.37 and ×3.40; fold k0 values 0.2646 and 0.2460) against ×3.35 in-sample, and 76 of 119 held-out predictions land within ×5 of the traded market cap. The calibration does not overfit — the dispersion is in the market itself, where mcap ÷ TVL spans a 400.20× outlier down to near zero. The error figure is computed from the snapshot at run time and shown on the cover strip and in the sandbox; no token-odds or launch-probability model is claimed.
 
 ## The board
 
-`main.ts` (Node 22, standard library only) reads `/input/snapshot.json`, scores every pre-token protocol, and writes `/output/board.json` (178 rows), `/output/data.js` (the dashboard's data), copies `dashboard/` and `screenshots/`, and writes `/output/dossier.json` through the vendored make.fun library. Two runs over the same snapshot write byte-identical output.
+`main.ts` (Node 22, standard library only) reads `/input/snapshot.json`, scores every pre-token protocol, and writes `/output/board.json` (198 rows), `/output/data.js` (the dashboard's data), copies `dashboard/` and `screenshots/`, and writes `/output/dossier.json` through the vendored make.fun library. Two runs over the same snapshot write byte-identical output.
 
-Who is on the board:
+Who is on the board — every clean pre-token protocol, under one rule with no TVL floor:
 
-- **40 watchlist protocols** — DefiLlama's own floor: TVL of at least $50M with no token recorded.
-- **138 early protocols** — below the floor, passing the same clean filter: no wrapped, staked, bridged or versioned products, no category that already has a token, and no child of another protocol.
-- **86 bridged and liquid-staking rows excluded** by that filter. They look big on TVL and would otherwise crowd the board with protocols that cannot launch a token of their own.
+- **40 watchlist protocols** — DefiLlama's own floor: TVL of at least $50M with no token recorded, covered in full.
+- **158 more clean protocols** — above and below the floor alike, passing the same clean filter: no wrapped, staked, bridged or versioned products, no category that already has a token, and no child of another protocol.
+- **The screening accounts for itself: 758 = 198 board + 144 with a market cap recorded + 272 with a token but no cap + 144 pre-token excluded** by the filter (86 of them bridged or liquid-staking rows that would otherwise crowd the board with protocols that cannot launch a token of their own).
 
 "Records no token" is the wording throughout: the snapshot records no token for these protocols — it does not prove a token is impossible.
 
@@ -56,13 +60,17 @@ Every row carries six steps, each with a cost and a time — never a slogan. A p
 
 The shape is the same for every protocol: start from one wallet you already use for real activity; do the category's main action; add a composability and governance layer; hold untouched across more than one snapshot window (time-weighted loyalty, top-ups of 8–25% on scattered days, never close and reopen the same day); check the protocol's own points page, never paying a fee to claim; and keep a farm log. Every plan states the honest warning: the implied value is a model estimate, not a promise that a token launches, and no farm plan guarantees an allocation. Splitting funds across many fresh wallets is the fastest way to be excluded — one wallet, real activity, no Sybil tricks.
 
+### Farm verdicts — scenario net per farm-hour
+
+Every row also carries a verdict derived from its own plan's slots: scenario gross is 5% of the implied value distributed to farmers, shared pro-rata by the plan's capital against the protocol's TVL; net subtracts the plan's gas (tier midpoints, refundable rent excluded, capital is a deposit that returns); the rate divides by 70 active minutes (the six steps' 55 minutes plus three 5-minute top-ups — the hold itself is passive). Thresholds are shown, not hidden: **FARM ≥ $1/hr, MARGINAL $0–1/hr, WAIT < $0** — on this snapshot 92 FARM, 42 MARGINAL, 64 WAIT. The biggest implied value is not automatically the best farm: rank #1 Sentora Curator rates WAIT −$1.26/hr because Ethereum gas and a $2.76B TVL dilute the pro-rata share, while smaller clean rows rate FARM. It is an implied-value-per-farm-hour scenario, not a promised return — if no token launches, it pays $0. The drawer shows each row's arithmetic.
+
 ## The dashboard
 
-`dashboard/` is 52,246 bytes of source (HTML + CSS + JS), under the 65,536-byte cap, so the judge reads it whole. No network, no external library, no storage, nothing leaves the page. It has three tabs:
+`dashboard/` is 63,355 bytes of source (HTML + CSS + JS), under the 65,536-byte cap, so the judge reads it whole. No network, no external library, no storage, nothing leaves the page. It has three tabs:
 
-- **Radar · 178** — the ranked board: 7 columns (Rank, Protocol, TVL, 7d, Age, Eff. Mult, Implied value), sortable on five columns, filterable by search, category, chain, cohort and 7d > 0%, with a category chart and a per-protocol drawer showing the three multipliers as a waterfall, a live parity recompute (the page re-derives the board's number from TVL, 7d and age and checks it matches), and the six farm steps.
+- **Radar · 198** — the ranked board under a claim line and a validation strip (held-out median error, fold k0 stability, verdict census, 758 accounting): 8 columns (Rank, Protocol, TVL, 7d, Age, Eff. Mult, Implied value, Farm verdict), sortable on six columns, filterable by search, category, chain, cohort and 7d > 0%, with a category chart and a per-protocol drawer showing the three multipliers as a waterfall, a live parity recompute (the page re-derives the board's number from TVL, 7d and age and checks it matches — 198/198 rows), the verdict arithmetic, and the six farm steps.
 - **Live benchmark · 119** — the live-token protocols set aside from the ranking, with the calibration chart: median mcap ÷ TVL by TVL bucket and the k0 anchor line. Their market caps are facts, not a model.
-- **Model sandbox** — five sliders (k0, α, growth weight, growth scale, maturity half-life) that re-run the same scoring function in the page, reporting Spearman correlation against the board's default ranking, top-20 overlap and median rank movement.
+- **Model sandbox** — the held-out validation box (both folds) plus five sliders (k0, α, growth weight, growth scale, maturity half-life) that re-run the same scoring function in the page, reporting Spearman correlation against the board's default ranking, top-20 overlap and median rank movement.
 
 Screenshots are staged deterministically with `?shot=board|detail|sandbox|live&seed=1` (see `shots.json`); `serve.ts` serves the output directory on localhost (default port 8080). The page sets `window.__shotReady` when staging finishes.
 

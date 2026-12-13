@@ -90,7 +90,7 @@ if (shots.length > 4) {
 const top = board.slice(0, 5).map((r) => `#${r.rank} ${r.slug} $${r.implied_value_usd.toLocaleString('en-US')}`).join(', ');
 const totalImplied = board.reduce((n, r) => n + r.implied_value_usd, 0);
 process.stdout.write(
-  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
+  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} clean beyond the watchlist, ${radar.live_size} live set aside)\n` +
     `token radar: model k0=${radar.model.k0.toFixed(4)} market_7d=${radar.model.market_7d.toFixed(2)}% age_fallback=${radar.model.age_fallback_days}d bridges_excluded=${radar.excluded_bridges}\n` +
     `token radar: top 5: ${top}\n` +
     `token radar: total implied value $${totalImplied.toLocaleString('en-US')}\n` +
