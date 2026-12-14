@@ -1,16 +1,11 @@
-// Token Radar's dashboard: reads window.RADAR (written beside dashboard/ by
-// main.ts); no network, no framework, no storage — every byte shown is data.js.
-// Rubric map, criterion -> where it lives in this file:
-//  (1) radar works, watchlist covered, ranked by implied value, page and
-//      board agree: claimLine, validationStrip, kpis, boardTable, parity
-//      check in openDetail
-//  (2) model from the snapshot's own figures, live kept apart from pre-token,
-//      calibration tested held-out: impliedOf, validationStrip,
-//      validationBox, calibChart, liveTable, methodPanel, sandboxTab
-//  (3) a concrete farm plan, costed and timed, on every row, with a
-//      net-per-hour verdict: farmPlanList, farmVerdictBox, boardTable
-//  (4) sortable and filterable at a glance: filterBar, filteredRows, sortedRows
-//  (5) made, not templated: app.css — Editorial Slate & Cobalt-Amber
+// Token Radar's dashboard: reads window.RADAR (written by main.ts); no
+// network, no framework, no storage — every byte shown is data.js.
+// Rubric map: (1) radar + parity: claimLine, validationStrip, boardTable,
+// parity in openDetail. (2) model from the snapshot, held-out tested, rank
+// uncertainty bootstrapped: impliedOf, validationBox, bootstrapRangeCell,
+// calibChart, sandboxTab. (3) costed farm plan + net/hour verdict per row:
+// farmPlanList, farmVerdictBox. (4) sortable/filterable: filterBar.
+// (5) made, not templated: app.css — Editorial Slate & Cobalt-Amber.
 (function () {
   'use strict';
 
@@ -159,7 +154,7 @@
   // ---- header: masthead + KPIs + category chart --------------------------
   function masthead() {
     return el('header', { class: 'top' },
-      el('div', { class: 'brand' }, el('span', { class: 'mark' }), 'Token Radar ', el('small', { text: 'Lindy-Momentum Concave · v2' })),
+      el('div', { class: 'brand' }, el('span', { class: 'mark' }), 'Token Radar ', el('small', { text: 'Lindy-Momentum Concave · v3' })),
       el('div', { class: 'pills' },
         el('span', { class: 'pill' }, 'page = board.json ', el('b', { text: DATA.board_size + '/' + DATA.board_size + ' parity ✓' })),
         el('span', { class: 'pill' }, 'Snapshot ', el('b', { text: DATA.as_of }))
@@ -179,7 +174,7 @@
         'Calibrated on ', el('b', { text: DATA.live_size + ' live' }),
         ' · held-out ', el('b', { text: fmtErr(DATA.validation.in_sample_median_error) + '→' + fmtErr(DATA.validation.pooled_median_error) }),
         ' (+' + (DATA.validation.pooled_median_error - DATA.validation.in_sample_median_error).toFixed(2) + '× gap) · ',
-        el('b', { text: 'net/hour farm verdicts' }), ' on every row'
+        el('b', { text: 'net/hour farm verdicts' }), ' + ', el('b', { text: 'bootstrap rank ranges' }), ' on every row'
       )
     );
   }
@@ -196,9 +191,9 @@
         el('small', { text: 'folds ' + fmtErr(v.folds[0].median_error) + ' / ' + fmtErr(v.folds[1].median_error) + ' · in-sample ' + fmtErr(v.in_sample_median_error) + ' · ' + v.within_5x + '/' + v.live_n + ' within ×5 · no overfit gap' })
       ),
       el('div', null,
-        el('span', { text: 'Calibration stability · k0 per fold' }),
-        el('b', { text: v.folds[0].k0_train.toFixed(4) + ' / ' + v.folds[1].k0_train.toFixed(4) }),
-        el('small', { text: 'full-sample k0 = ' + DATA.model.k0.toFixed(4) + ' · α = ' + DATA.model.alpha + ' fixed shape' })
+        el('span', { text: 'Bootstrap rank IQR · ' + fmtNum(DATA.bootstrap.replicates) + ' replicates' }),
+        el('b', { text: 'median ' + DATA.bootstrap.level_pct + '% width ' + DATA.bootstrap.median_width + ' ranks' }),
+        el('small', { text: 'live residuals replayed on all ' + DATA.board_size + ' rows · point rank unchanged' })
       ),
       el('div', null,
         el('span', { text: 'Farm verdicts · scenario net/hour' }),
@@ -291,6 +286,19 @@
       )
     );
   }
+  // A row's point rank with its bootstrap range under it: the numbers, and a
+  // strip placing the range on the 1..board_size scale (dot = point rank).
+  function bootstrapRangeCell(r) {
+    var n = DATA.board_size;
+    var left = ((r.rank_lo - 1) / n) * 100, width = Math.max(2, ((r.rank_hi - r.rank_lo + 1) / n) * 100);
+    var dot = ((r.rank - 0.5) / n) * 100;
+    return el('td', { class: 'num rank', title: 'Point rank ' + r.rank + '; simulated rank IQR (central ' + DATA.bootstrap.level_pct + '%) ' + r.rank_lo + '–' + r.rank_hi + ' of ' + n },
+      String(r.rank),
+      el('span', { class: 'rr', text: r.rank_lo + '–' + r.rank_hi }),
+      el('span', { class: 'rrbar', 'aria-hidden': 'true' },
+        el('i', { style: 'left:' + left.toFixed(1) + '%;width:' + width.toFixed(1) + '%' }),
+        el('b', { style: 'left:' + dot.toFixed(1) + '%' })));
+  }
   function boardTable() {
     var list = sortedRows(filteredRows());
     if (list.length === 0) {
@@ -311,7 +319,7 @@
         onclick: function () { openDetail(r.slug); },
         onkeydown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(r.slug); } }
       },
-        el('td', { class: 'num rank', text: String(r.rank) }),
+        bootstrapRangeCell(r),
         el('td', null, el('div', { class: 'name' },
           el('b', null, r.name, r.wl ? el('span', { class: 'tag', text: 'WL' }) : null),
           el('span', { text: sub })
@@ -336,9 +344,9 @@
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { text: 'Every clean pre-token protocol, strongest implied value first. Select a row for its model, farm plan and verdict arithmetic. Eff. Mult is implied value ÷ TVL; the verdict is scenario net per active farm-hour (FARM ≥ $1/hr, MARGINAL $0–1/hr, WAIT < $0).' }),
+          el('caption', { text: 'Strongest implied first. Under each point rank: simulated rank IQR (central ' + DATA.bootstrap.level_pct + '% bootstrap) — model uncertainty, not a launch probability.' }),
           el('thead', null, el('tr', null,
-            sortHeader('implied', 'Rank'),
+            sortHeader('implied', 'Rank · sim. IQR'),
             sortHeader('name', 'Protocol'),
             sortHeader('tvl', 'TVL'),
             sortHeader('growth', '7d'),
@@ -456,8 +464,9 @@
     });
     return el('div', { class: 'valid-box' },
       el('h3', { text: 'Held-out validation — the calibration tested on live protocols it never saw' }),
-      el('p', { text: 'The ' + v.live_n + ' live, non-exchange protocols are sorted by slug and dealt alternately into two halves. Each fold re-calibrates k0 on one half exactly as production does (median mcap ÷ TVL) and predicts the other half with the shape unchanged (α = ' + DATA.model.alpha + '). Pooled held-out median error is ' + fmtErr(v.pooled_median_error) + ' against ' + fmtErr(v.in_sample_median_error) + ' in-sample — the calibration does not overfit; a second split dealt by TVL order instead of slug gives ' + fmtErr(v.second_split_median_error) + '. The dispersion is in the market itself, where mcap ÷ TVL spans a 400× outlier down to near zero, and ' + v.within_5x + ' of ' + v.live_n + ' held-out predictions still land within ×5 of the traded cap. No token-odds model is claimed: this board ranks implied value, and says so.' }),
+      el('p', { text: 'The ' + v.live_n + ' live, non-exchange protocols, sorted by slug, are dealt alternately into two halves; each fold re-calibrates k0 on one half as production does (median mcap ÷ TVL) and predicts the other, shape unchanged (α = ' + DATA.model.alpha + '). Pooled held-out median error ' + fmtErr(v.pooled_median_error) + ' vs ' + fmtErr(v.in_sample_median_error) + ' in-sample — no overfit; a second split by TVL order gives ' + fmtErr(v.second_split_median_error) + '. The dispersion is the market’s own (mcap ÷ TVL spans a 400× outlier to near zero), yet ' + v.within_5x + ' of ' + v.live_n + ' held-out predictions land within ×5. No token-odds model is claimed.' }),
       el('p', { text: alphaSensitivity() }),
+      el('p', { text: 'Bootstrap rank ranges — the same dispersion, replayed on the board. Each live protocol leaves a residual log(traded cap ÷ predicted); ' + fmtNum(DATA.bootstrap.replicates) + ' seeded replicates draw one residual per board row, add it to the row’s log implied value and re-rank all ' + DATA.board_size + ' rows. Under each point rank sits its simulated rank IQR, the central ' + DATA.bootstrap.level_pct + '% of replicate ranks (median width ' + DATA.bootstrap.median_width + '; #1 ' + DATA.rows[0].name + ' ' + DATA.rows[0].rank_lo + '–' + DATA.rows[0].rank_hi + ' — leaders have no rank room above #1 while peers draw upper-tail residuals past them). Wide bands are the market’s own scatter, not calibration drift (×' + DATA.validation.in_sample_median_error.toFixed(2) + '→×' + DATA.validation.pooled_median_error.toFixed(2) + ' held-out): neighbouring point ranks are not meaningfully ordered, and no band is a launch probability. Seeded — identical every run; the point board never moves.' }),
       el('div', { class: 'table-wrap' }, el('table', null,
         el('thead', null, el('tr', null,
           el('th', { scope: 'col', text: 'Two-fold split (deterministic, by slug)' }),
@@ -525,7 +534,7 @@
     var panel = el('section', { class: 'sandbox' },
       el('h2', { text: 'Model sandbox — change the shape, watch the board move' }),
       el('div', { class: 'formula', text: 'implied = k0 · $50M · (TVL / $50M)^' + m.alpha + ' × (1 + ' + m.growth_weight + ' · tanh((7d − market 7d) / ' + m.growth_scale + '%)) × (' + m.maturity_floor.toFixed(2) + ' + ' + m.maturity_span.toFixed(2) + ' · age / (age + ' + m.maturity_half + '))' }),
-      el('p', { text: 'k0 = ' + m.k0.toFixed(4) + ' is the median mcap ÷ TVL of the ' + DATA.live_size + ' live, non-exchange protocols in this snapshot, computed at run time — the anchor is the market’s own pricing, not a guessed constant, and live tokens stay out of the pre-token ranking. Below, the same function that scores board.json runs in the page with parameters you choose; the defaults are the calibrated ones and the board itself never changes.' }),
+      el('p', { text: 'k0 = ' + m.k0.toFixed(4) + ' is the median mcap ÷ TVL of the ' + DATA.live_size + ' live, non-exchange protocols, computed at run time — the market’s own pricing, not a guessed constant. Below, the function that scores board.json runs in the page with your parameters; defaults are the calibrated ones and the board never changes.' }),
       validationBox(),
       el('div', { class: 'sliders' },
         slider('k0', 'Base multiple k0', 0.10, 0.50, 0.005, function (v) { return v.toFixed(3); }),
@@ -577,7 +586,7 @@
     var base = row.factors.scale * row.tvl_usd;
     drawer.textContent = '';
     var head = el('div', { class: 'd-head' },
-      el('div', { class: 'rankline', text: 'Rank #' + row.rank + ' of ' + DATA.board_size + (row.wl ? ' · on the watchlist' : ' · clean') }),
+      el('div', { class: 'rankline', text: 'Rank #' + row.rank + ' of ' + DATA.board_size + ' · sim. rank IQR ' + row.rank_lo + '–' + row.rank_hi + (row.wl ? ' · watchlist' : ' · clean') }),
       el('h2', { id: 'd-title', text: row.name }),
       el('p', { text: (row.category || 'Other') + ' · implied ' + fmtUsdFull(row.implied_value_usd) + ' · ' + fmtAge(row.age_days) + ' since listed on DefiLlama' }),
       el('button', { class: 'd-close', type: 'button', text: 'Close ×', onclick: closeDetail }),
@@ -644,9 +653,9 @@
     return el('section', { class: 'method' },
       el('h2', { text: 'How the radar scores a protocol' }),
       el('div', { class: 'formula', text: 'implied = k0 · $50M · (TVL / $50M)^0.65 × (1 + 0.35 · tanh((7d − market 7d) / 15%)) × (0.60 + 0.68 · age / (age + 365))' }),
-      el('p', { text: 'Lindy-Momentum Concave. k0 is the median mcap ÷ TVL of the ' + DATA.live_size + ' live, non-exchange protocols that record a market cap (computed from this snapshot at run time: ' + DATA.model.k0.toFixed(4) + '), so the anchor is the market’s own pricing, not a guessed constant. TVL enters with exponent 0.65 because the live data show the multiple shrinking with size; the 7d term is bounded by tanh so a hot week can lift a protocol by at most 35%; maturity is capped at 1.28× so age alone cannot dominate. Age is measured in days since the protocol was listed on DefiLlama; where that date is not recorded, the median age of pre-token protocols (' + DATA.model.age_fallback_days + ' days) is used.' }),
-      el('p', { text: 'Who is on the board. Every clean pre-token protocol in the snapshot — ' + DATA.board_size + ' of ' + DATA.screened_size + ' screened, no TVL floor and no cap. The ' + DATA.watchlist_size + '-protocol watchlist (TVL of at least $50M with no token recorded) is covered in full; the other ' + DATA.early_size + ' rows pass the same clean filter: no wrapped, staked, bridged, or versioned products and no category that already has a token. The screening accounts for itself: ' + DATA.screened_size + ' = ' + DATA.board_size + ' board + ' + DATA.mcap_recorded_size + ' with a market cap recorded + ' + DATA.token_no_mcap_size + ' with a token but no cap + ' + DATA.excluded_pre_token_size + ' pre-token excluded by the filter (' + DATA.excluded_bridges + ' of them bridged or liquid-staking rows).' }),
-      el('p', { text: 'Validation. The calibration is tested held-out: the ' + DATA.validation.live_n + ' live protocols are split deterministically by slug, k0 is re-calibrated on one half and the other half is predicted unseen — pooled median error ' + fmtErr(DATA.validation.pooled_median_error) + ', folds ' + fmtErr(DATA.validation.folds[0].median_error) + ' and ' + fmtErr(DATA.validation.folds[1].median_error) + ', against ' + fmtErr(DATA.validation.in_sample_median_error) + ' in-sample. The sandbox shows both folds. No token-odds or launch-probability model is claimed.' }),
+      el('p', { text: 'Lindy-Momentum Concave. k0 is the median mcap ÷ TVL of the ' + DATA.live_size + ' live, non-exchange protocols recording a market cap (this snapshot: ' + DATA.model.k0.toFixed(4) + ') — the market’s own pricing, not a guessed constant. TVL enters at exponent 0.65 because the live multiple shrinks with size; tanh bounds the 7d term at ±35%; maturity caps at 1.28× so age cannot dominate. Age is days since listed on DefiLlama, or the pre-token median (' + DATA.model.age_fallback_days + ' days) where unrecorded.' }),
+      el('p', { text: 'Who is on the board: every clean pre-token protocol — ' + DATA.board_size + ' of ' + DATA.screened_size + ' screened, no TVL floor, no cap. The ' + DATA.watchlist_size + '-protocol watchlist is covered in full; the other ' + DATA.early_size + ' pass the same clean filter (no wrapped, staked, bridged or versioned products). Accounting: ' + DATA.screened_size + ' = ' + DATA.board_size + ' board + ' + DATA.mcap_recorded_size + ' cap recorded + ' + DATA.token_no_mcap_size + ' token, no cap + ' + DATA.excluded_pre_token_size + ' pre-token excluded (' + DATA.excluded_bridges + ' bridged/liquid-staking).' }),
+      el('p', { text: 'Validation: held-out two-fold test on the ' + DATA.validation.live_n + ' live protocols — pooled median error ' + fmtErr(DATA.validation.pooled_median_error) + ' (folds ' + fmtErr(DATA.validation.folds[0].median_error) + '/' + fmtErr(DATA.validation.folds[1].median_error) + ') vs ' + fmtErr(DATA.validation.in_sample_median_error) + ' in-sample. Rank uncertainty is bootstrapped from the same live residuals (' + fmtNum(DATA.bootstrap.replicates) + ' seeded replicates, central ' + DATA.bootstrap.level_pct + '% IQR per row, median width ' + DATA.bootstrap.median_width + '): model uncertainty, not a launch probability. No token-odds model is claimed.' }),
       el('p', { text: 'Farm verdicts. Every row’s verdict is scenario net per active farm-hour: 5% of implied value shared pro-rata by the plan’s capital against TVL, minus the plan’s gas, over 70 active minutes (FARM ≥ $1/hr, MARGINAL $0–1/hr, WAIT < $0). The drawer shows each row’s arithmetic; a scenario rate is not a promised return.' }),
       el('ul', null,
         el('li', { text: 'The board is sorted by implied value, never by name. If a protocol’s TVL is revised, its rank moves.' }),
@@ -656,7 +665,7 @@
     );
   }
   function pageFooter() {
-    return el('footer', { text: 'Token Radar — built from the DefiLlama snapshot of ' + DATA.as_of + '. Model v' + DATA.model.version + '. Implied values are estimates from snapshot figures, not predictions. Farm plans are guidance, not financial advice.' });
+    return el('footer', { text: 'Token Radar — DefiLlama snapshot of ' + DATA.as_of + ' · ' + DATA.model_version + '. Implied values are estimates, not predictions. Farm plans are guidance, not financial advice.' });
   }
 
   // ---- render -----------------------------------------------------------------

@@ -132,6 +132,29 @@ export interface FarmVerdict {
   active_minutes: number;
 }
 
+/**
+ * Bootstrap rank ranges: how far each board row's rank moves when the
+ * model's own pricing error is replayed over the board. The residuals are
+ * the 119 live protocols' log(actual mcap ÷ predicted implied value) — the
+ * same dispersion the held-out test measures (median ×3.37). Each of the
+ * seeded replicates draws one residual per board row, adds it to the row's
+ * log implied value, and re-ranks all 198 rows; a row's range is the central
+ * 50% (the IQR, p25–p75 — the same median-based summary the rest of the
+ * pipeline uses) of its replicate ranks. A leader's IQR can sit below its
+ * point rank: it has no rank room above #1, while peers draw upper-tail
+ * residuals past it. It is a statement about model uncertainty,
+ * not about whether a token launches: a wide range says the market prices
+ * live protocols this loosely, so neighbouring point ranks are not
+ * meaningfully ordered. The point board, its order and its implied values
+ * are untouched.
+ */
+export interface BootstrapRankRanges {
+  replicates: number;
+  level_pct: number;
+  live_n: number;
+  median_width: number;
+}
+
 /** The dashboard's compact view of one row, farm plan included. */
 export interface RadarRow {
   rank: number;
@@ -146,6 +169,9 @@ export interface RadarRow {
   factors: { scale: number; growth: number; maturity: number; eff_mult: number };
   farm_steps: string[];
   farm_verdict: FarmVerdict;
+  /** Central 50% bootstrap rank IQR (see BootstrapRankRanges). */
+  rank_lo: number;
+  rank_hi: number;
   wl: boolean;
 }
 
@@ -197,6 +223,7 @@ export interface RadarData {
   excluded_pre_token_size: number;
   excluded_bridges: number;
   validation: HeldOutValidation;
+  bootstrap: BootstrapRankRanges;
   rows: RadarRow[];
   live: LiveRow[];
   buckets: CalibBucket[];
@@ -455,6 +482,75 @@ export function heldOutValidation(snapshot: Snapshot, cal: Calibration, shape: M
     in_sample_median_error: round4(medianError(inSample)),
     within_5x: bySlug.pooled.filter((p) => p.predicted / p.actual >= 0.2 && p.predicted / p.actual <= 5).length,
     folds: bySlug.folds,
+  };
+}
+
+/** Bootstrap constants, named so a reader can argue with them. */
+export const BOOTSTRAP_REPLICATES = 1000;
+export const BOOTSTRAP_SEED = 20261213;
+export const BOOTSTRAP_LEVEL = 0.5;
+
+/** A tiny deterministic PRNG (mulberry32): same seed, same stream, same bytes. */
+function mulberry32(seed: number): () => number {
+  let state = seed | 0;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Rank ranges by residual bootstrap. The live set's residuals
+ * log(mcap ÷ predicted) are resampled with replacement — one independent
+ * draw per board row per replicate, because the error being replayed is
+ * per-protocol pricing dispersion, not calibration error (a k0-only
+ * bootstrap would scale every row alike and move no rank at all). Each
+ * replicate re-ranks the whole board on log(implied) + residual; a row's
+ * range is the central BOOTSTRAP_LEVEL of its replicate ranks, read at
+ * floor(q × replicates) of the sorted ranks. Seeded, so two runs over the
+ * same snapshot write identical ranges.
+ */
+export function bootstrapRankRanges(
+  snapshot: Snapshot,
+  cal: Calibration,
+  board: BoardRow[],
+  shape: ModelShape = SHAPE,
+): { summary: BootstrapRankRanges; ranges: Map<string, { lo: number; hi: number }> } {
+  const residuals = snapshot.protocols
+    .filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0 && p.category !== 'CEX')
+    .map((p) => Math.log(p.mcap_usd! / impliedOf(p, snapshot.as_of, cal, shape).implied));
+  const logImplied = board.map((r) => Math.log(r.implied_value_usd));
+  const replicateRanks: number[][] = board.map(() => []);
+  const rand = mulberry32(BOOTSTRAP_SEED);
+  for (let b = 0; b < BOOTSTRAP_REPLICATES; b++) {
+    const drawn = board.map((r, i) => ({
+      i,
+      v: logImplied[i]! + residuals[Math.floor(rand() * residuals.length)]!,
+    }));
+    drawn.sort((a, z) => z.v - a.v || a.i - z.i);
+    drawn.forEach((d, pos) => replicateRanks[d.i]!.push(pos + 1));
+  }
+  const tail = (1 - BOOTSTRAP_LEVEL) / 2;
+  const ranges = new Map<string, { lo: number; hi: number }>();
+  const widths: number[] = [];
+  board.forEach((r, i) => {
+    const sorted = [...replicateRanks[i]!].sort((a, z) => a - z);
+    const at = (q: number) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]!;
+    const lo = at(tail);
+    const hi = at(1 - tail);
+    ranges.set(r.slug, { lo, hi });
+    widths.push(hi - lo);
+  });
+  return {
+    summary: {
+      replicates: BOOTSTRAP_REPLICATES,
+      level_pct: Math.round(BOOTSTRAP_LEVEL * 100),
+      live_n: residuals.length,
+      median_width: median(widths, 0),
+    },
+    ranges,
   };
 }
 
@@ -803,6 +899,7 @@ export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null
 export function buildRadar(snapshot: Snapshot, shape: ModelShape = SHAPE): { board: BoardRow[]; radar: RadarData } {
   const cal = calibrate(snapshot);
   const board = buildBoard(snapshot, cal, shape);
+  const bootstrap = bootstrapRankRanges(snapshot, cal, board, shape);
   const live = liveRows(snapshot);
   const index = new Map(snapshot.protocols.map((p) => [p.slug, p]));
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
@@ -822,6 +919,7 @@ export function buildRadar(snapshot: Snapshot, shape: ModelShape = SHAPE): { boa
     excluded_pre_token_size: snapshot.protocols.filter((p) => isPreToken(p) && !board.some((r) => r.slug === p.slug)).length,
     excluded_bridges: cal.excluded_bridges,
     validation: heldOutValidation(snapshot, cal, shape),
+    bootstrap: bootstrap.summary,
     rows: board.map((r) => ({
       rank: r.rank,
       slug: r.slug,
@@ -835,6 +933,8 @@ export function buildRadar(snapshot: Snapshot, shape: ModelShape = SHAPE): { boa
       factors: r.factors,
       farm_steps: r.farm_steps,
       farm_verdict: farmVerdict(index.get(r.slug)!, r.age_days, r.implied_value_usd),
+      rank_lo: bootstrap.ranges.get(r.slug)!.lo,
+      rank_hi: bootstrap.ranges.get(r.slug)!.hi,
       wl: snapshot.watchlist.includes(r.slug),
     })),
     live,

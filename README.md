@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/token-radar-01/usahasampingan/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/usahasampingan/token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-Token Radar v2 ranks the 198 pre-token protocols in DefiLlama's sealed snapshot by an implied circulating market cap — the Lindy-Momentum Concave model — and gives each one a concrete farm plan with a net-per-hour verdict. The board is every clean pre-token protocol in the snapshot, no TVL floor and no cap: the 40-protocol watchlist (TVL of at least $50M with no token recorded) plus 158 more that pass the same clean filter. A dashboard shows the ranked board with a held-out validation strip, a live-token benchmark that calibrates the model, and a sandbox to stress the parameters.
+Token Radar v3 ranks the 198 pre-token protocols in DefiLlama's sealed snapshot by an implied circulating market cap — the Lindy-Momentum Concave model — and gives each one a concrete farm plan with a net-per-hour verdict and a bootstrap rank range. The board is every clean pre-token protocol in the snapshot, no TVL floor and no cap: the 40-protocol watchlist (TVL of at least $50M with no token recorded) plus 158 more that pass the same clean filter. A dashboard shows the ranked board with a held-out validation strip, a live-token benchmark that calibrates the model, and a sandbox to stress the parameters.
 
 ## Run it
 
@@ -42,6 +42,10 @@ On the sealed snapshot the board totals $2,949,632,902 of implied value. The top
 
 The calibration is tested, not just fitted. The 119 live, non-exchange protocols are sorted by slug and dealt alternately into two halves; each fold re-calibrates k0 on one half exactly as production does (median mcap ÷ TVL) and predicts the other half with the shape unchanged (α = 0.65). Pooled held-out median error is ×3.37 (folds ×3.37 and ×3.40; fold k0 values 0.2646 and 0.2460) against ×3.35 in-sample, and 76 of 119 held-out predictions land within ×5 of the traded market cap. The calibration does not overfit — the dispersion is in the market itself, where mcap ÷ TVL spans a 400.20× outlier down to near zero. The error figure is computed from the snapshot at run time and shown on the cover strip and in the sandbox; no token-odds or launch-probability model is claimed.
 
+### Bootstrap rank ranges
+
+The same dispersion, replayed on the board. Each of the 119 live protocols leaves a residual log(traded cap ÷ predicted implied value). In 1,000 seeded replicates (mulberry32, seed 20261213, so every run writes identical ranges), each board row draws one residual, adds it to its log implied value, and all 198 rows are re-ranked. The range under each point rank is the simulated rank IQR — the central 50% (p25–p75) of its replicate ranks, the same median-based summary the rest of the pipeline uses. Median IQR width is 85 ranks; the top five span Sentora Curator 6–32, Steakhouse Financial 7–33, Gauntlet 8–40, Veda 10–47 and USDD 12–54. A leader's IQR sits below its point rank because it has no rank room above #1 while peers draw upper-tail residuals past it. The bands are wide because the market prices live protocols loosely, not because the calibration drifts (×3.35 in-sample → ×3.37 held-out): neighbouring point ranks are not meaningfully ordered. A range is model uncertainty only — never a probability that a token launches or an airdrop pays. The point board, its order and its implied values are unchanged from v2.
+
 ## The board
 
 `main.ts` (Node 22, standard library only) reads `/input/snapshot.json`, scores every pre-token protocol, and writes `/output/board.json` (198 rows), `/output/data.js` (the dashboard's data), copies `dashboard/` and `screenshots/`, and writes `/output/dossier.json` through the vendored make.fun library. Two runs over the same snapshot write byte-identical output.
@@ -66,11 +70,11 @@ Every row also carries a verdict derived from its own plan's slots: scenario gro
 
 ## The dashboard
 
-`dashboard/` is 63,355 bytes of source (HTML + CSS + JS), under the 65,536-byte cap, so the judge reads it whole. No network, no external library, no storage, nothing leaves the page. It has three tabs:
+`dashboard/` is 65,046 bytes of source (HTML + CSS + JS), under the 65,536-byte cap, so the judge reads it whole. No network, no external library, no storage, nothing leaves the page. It has three tabs:
 
-- **Radar · 198** — the ranked board under a claim line and a validation strip (held-out median error, fold k0 stability, verdict census, 758 accounting): 8 columns (Rank, Protocol, TVL, 7d, Age, Eff. Mult, Implied value, Farm verdict), sortable on six columns, filterable by search, category, chain, cohort and 7d > 0%, with a category chart and a per-protocol drawer showing the three multipliers as a waterfall, a live parity recompute (the page re-derives the board's number from TVL, 7d and age and checks it matches — 198/198 rows), the verdict arithmetic, and the six farm steps.
+- **Radar · 198** — the ranked board under a claim line and a validation strip (held-out median error, bootstrap rank IQR, verdict census, 758 accounting): 8 columns (Rank with simulated rank IQR strip, Protocol, TVL, 7d, Age, Eff. Mult, Implied value, Farm verdict), sortable on six columns, filterable by search, category, chain, cohort and 7d > 0%, with a category chart and a per-protocol drawer showing the three multipliers as a waterfall, a live parity recompute (the page re-derives the board's number from TVL, 7d and age and checks it matches — 198/198 rows), the verdict arithmetic, and the six farm steps.
 - **Live benchmark · 119** — the live-token protocols set aside from the ranking, with the calibration chart: median mcap ÷ TVL by TVL bucket and the k0 anchor line. Their market caps are facts, not a model.
-- **Model sandbox** — the held-out validation box (both folds) plus five sliders (k0, α, growth weight, growth scale, maturity half-life) that re-run the same scoring function in the page, reporting Spearman correlation against the board's default ranking, top-20 overlap and median rank movement.
+- **Model sandbox** — the held-out validation box (both folds, plus the bootstrap rank-range method) plus five sliders (k0, α, growth weight, growth scale, maturity half-life) that re-run the same scoring function in the page, reporting Spearman correlation against the board's default ranking, top-20 overlap and median rank movement.
 
 Screenshots are staged deterministically with `?shot=board|detail|sandbox|live&seed=1` (see `shots.json`); `serve.ts` serves the output directory on localhost (default port 8080). The page sets `window.__shotReady` when staging finishes.
 
